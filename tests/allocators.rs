@@ -1,10 +1,5 @@
-extern crate std;
-
-use alloc::vec;
-use alloc::vec::Vec;
+use const_bounded_collections::{EmptyBoundedVec, NonEmptyBoundedVec, NonEmptyVec};
 use std::alloc::System;
-
-use super::*;
 
 #[test]
 fn borrowed_allocator_survives_mapping_and_conversion() {
@@ -58,7 +53,3 @@ fn serialize_with_custom_allocator() {
     let data: NonEmptyBoundedVec<u8, 2, 8, System> = [1, 2].into();
     assert_eq!(serde_json::to_string(&data).unwrap(), "[1,2]");
 }
-
-#[cfg(any(feature = "borsh", feature = "serde", feature = "proptest"))]
-mod features;
-mod policies;

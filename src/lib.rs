@@ -51,8 +51,4 @@ extern crate alloc;
 
 mod bounded_vec;
 
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests;
-
 pub use crate::bounded_vec::*;

@@ -1,4 +1,6 @@
-use super::*;
+#![cfg(any(feature = "borsh", feature = "serde", feature = "proptest"))]
+
+use const_bounded_collections::*;
 
 #[cfg(feature = "borsh")]
 #[test]
