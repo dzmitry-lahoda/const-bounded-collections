@@ -44,7 +44,7 @@ let _ = borsh::to_vec(&items);
         /// **Panic-unsafe.** If the writer or an element serializer panics,
         /// the writer may contain a partial encoding.
         fn serialize<Writer: Write>(&self, writer: &mut Writer) -> io::Result<()> {
-            let () = W::WIRE_BOUNDS;
+            let () = W::BORSH_BOUNDS;
             if size_of::<T>() == 0 {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
@@ -93,7 +93,7 @@ let _ = borsh::to_vec(&items);
         /// **Panic-unsafe.** A reader, element decoder or capacity overflow
         /// can panic after consuming part of the input.
         fn deserialize_reader<R: Read>(reader: &mut R) -> io::Result<Self> {
-            let () = W::WIRE_BOUNDS;
+            let () = W::BORSH_BOUNDS;
             let mut prefix = [0; 4];
             reader.read_exact(&mut prefix[..usize::from(length_width(U))])?;
             let len = usize::try_from(u32::from_le_bytes(prefix))
@@ -123,7 +123,7 @@ let _ = borsh::to_vec(&items);
         /// **Panic-unsafe.** Conflicting declarations or a panic in the element's
         /// schema implementation can leave a partially populated schema.
         fn add_definitions_recursively(definitions: &mut BTreeMap<Declaration, Definition>) {
-            let () = W::WIRE_BOUNDS;
+            let () = W::BORSH_BOUNDS;
             let definition = Definition::Sequence {
                 length_width: length_width(U),
                 length_range: L as u64..=U.min(u32::MAX as usize) as u64,
@@ -137,7 +137,7 @@ let _ = borsh::to_vec(&items);
         ///
         /// **Panic-unsafe.** Propagates panics from the element's declaration.
         fn declaration() -> Declaration {
-            let () = W::WIRE_BOUNDS;
+            let () = W::BORSH_BOUNDS;
             // Keep the original name for full-range vectors using the same wire format.
             alloc::format!(
                 "BoundedVec<{}, {}, {}>",
@@ -149,8 +149,8 @@ let _ = borsh::to_vec(&items);
     }
 }
 
-#[cfg(feature = "arbitrary")]
-mod arbitrary {
+#[cfg(feature = "proptest")]
+mod proptest_impl {
     use super::super::{BoundedVec, Witness};
     use proptest::collection::{SizeRange, vec};
     use proptest::prelude::{Arbitrary, Strategy, any};
@@ -181,23 +181,46 @@ mod arbitrary {
     }
 }
 
+#[cfg(feature = "arbitrary")]
+mod arbitrary_impl {
+    use super::super::{BoundedVec, Witness};
+    use alloc::vec::Vec;
+    use arbitrary::{Arbitrary, Error, Result, Unstructured};
+
+    impl<'a, T: Arbitrary<'a>, const L: usize, const U: usize, W: Witness<L, U>> Arbitrary<'a>
+        for BoundedVec<T, L, U, W>
+    {
+        /// Requires at least `L` input bytes, even for elements that consume no data.
+        ///
+        /// # Panics
+        ///
+        /// **Panic-unsafe.** Propagates panics from element generation or capacity overflow.
+        fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
+            // Bound mandatory work by the input size even when T defaults on exhaustion.
+            if L > u.len() {
+                return Err(Error::NotEnoughData);
+            }
+            let mut inner = Vec::new();
+            for _ in 0..L {
+                inner.push(T::arbitrary(u)?);
+            }
+            for item in u.arbitrary_iter::<T>()?.take(U - L) {
+                inner.push(item?);
+            }
+            Ok(Self {
+                inner,
+                witness: W::PROOF,
+            })
+        }
+    }
+}
+
 #[cfg(feature = "serde")]
 mod serde_impl {
     use super::super::{Allocator, BoundedVec, Witness};
     use alloc::vec::Vec;
     use serde::{Deserialize, Serialize};
 
-    /// Explicit bounds must fit the supported schema range.
-    #[cfg_attr(
-        target_pointer_width = "64",
-        doc = r#"
-```compile_fail,E0080
-use const_bounded_collections::EmptyBoundedVec;
-let items = EmptyBoundedVec::<u8, { usize::MAX }>::new();
-let _ = serde_json::to_string(&items);
-```
-"#
-    )]
     impl<T: Serialize, const L: usize, const U: usize, W: Witness<L, U>, A: Allocator> Serialize
         for BoundedVec<T, L, U, W, A>
     {
@@ -205,7 +228,6 @@ let _ = serde_json::to_string(&items);
         ///
         /// **Panic-unsafe.** A serializer or element panic can leave partial output.
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            let () = W::WIRE_BOUNDS;
             self.as_slice().serialize(serializer)
         }
     }
@@ -218,7 +240,6 @@ let _ = serde_json::to_string(&items);
         /// **Panic-unsafe.** A deserializer, element decoder or capacity overflow
         /// can panic after consuming part of the input.
         fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let () = W::WIRE_BOUNDS;
             Self::from_vec(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
         }
     }
@@ -230,6 +251,21 @@ mod schema {
     use alloc::borrow::Cow;
     use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
+    /// Explicit array length bounds must fit in `u32`.
+    #[cfg_attr(
+        target_pointer_width = "64",
+        doc = r#"
+```compile_fail,E0080
+use const_bounded_collections::EmptyBoundedVec;
+let _ = schemars::schema_for!(EmptyBoundedVec<u8, { usize::MAX }>);
+```
+
+```compile_fail,E0080
+use const_bounded_collections::AtLeastVec;
+let _ = schemars::schema_for!(AtLeastVec<u8, { usize::MAX }>);
+```
+"#
+    )]
     impl<T: JsonSchema, const L: usize, const U: usize, W: Witness<L, U>, A: Allocator> JsonSchema
         for BoundedVec<T, L, U, W, A>
     {
@@ -237,7 +273,7 @@ mod schema {
         ///
         /// **Panic-unsafe.** Propagates panics from the element's schema name.
         fn schema_name() -> Cow<'static, str> {
-            let () = W::WIRE_BOUNDS;
+            let () = W::SCHEMA_BOUNDS;
             alloc::format!("BoundedVec{}Min{}Max{}", T::schema_name(), L, U).into()
         }
 
@@ -246,7 +282,7 @@ mod schema {
         /// **Panic-unsafe.** A panic in the element's schema implementation
         /// can leave the generator partially populated.
         fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-            let () = W::WIRE_BOUNDS;
+            let () = W::SCHEMA_BOUNDS;
             json_schema!({
                 "type": "array",
                 "items": T::json_schema(generator),

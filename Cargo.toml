@@ -15,13 +15,15 @@ serde = { version = "1.0", default-features = false, features = [
 schemars = { version = "1.2.0", default-features = false, optional = true }
 thiserror = { version = "2", default-features = false }
 proptest = { version = "1.11", optional = true }
+arbitrary = { version = "1.4", optional = true }
 borsh = { version = "1.6", default-features = false, optional = true }
 kitness = { git = "https://github.com/dzmitry-lahoda/kitness", rev = "46d0ade2fb43db1f8ce0e58317d9c29e151a6cdd", default-features = false }
 
 [features]
-serde = ["dep:serde", "kitness/json"]
+serde = ["dep:serde"]
 schemars = ["serde", "dep:schemars"]
-arbitrary = ["proptest"]
+proptest = ["dep:proptest"]
+arbitrary = ["dep:arbitrary"]
 borsh = ["dep:borsh", "kitness/borsh"]
 borsh_schema = ["borsh", "borsh/unstable__schema"]
 panic = []

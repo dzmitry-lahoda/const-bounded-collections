@@ -59,6 +59,6 @@ fn serialize_with_custom_allocator() {
     assert_eq!(serde_json::to_string(&data).unwrap(), "[1,2]");
 }
 
-#[cfg(any(feature = "borsh", feature = "serde", feature = "arbitrary"))]
+#[cfg(any(feature = "borsh", feature = "serde", feature = "proptest"))]
 mod features;
 mod policies;

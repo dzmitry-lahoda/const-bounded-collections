@@ -62,9 +62,17 @@ fn serde_respects_full_range_and_fixed_lengths() {
     assert!(from_str::<Pair>("[1,2,3]").is_err());
 }
 
-#[cfg(feature = "arbitrary")]
+#[cfg(all(feature = "serde", target_pointer_width = "64"))]
 #[test]
-fn arbitrary_supports_the_full_upper_bound() {
+fn serde_accepts_explicit_bounds_above_u32() {
+    type Wide = EmptyBoundedVec<u8, { usize::MAX }>;
+    let items: Wide = serde_json::from_str("[1,2]").unwrap();
+    assert_eq!(serde_json::to_string(&items).unwrap(), "[1,2]");
+}
+
+#[cfg(feature = "proptest")]
+#[test]
+fn proptest_supports_the_full_upper_bound() {
     use proptest::prelude::*;
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;

@@ -1,53 +1,26 @@
 use super::*;
 use core::convert::Infallible;
 
-impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, A> {
-    /// Changes to wider positive bounds without reallocating. Narrower bounds
-    /// or a zero minimum fail at compile time.
-    ///
-    /// ```compile_fail
-    /// use const_bounded_collections::BoundedVec;
-    /// let v: BoundedVec<u8, 1, 4> = [1].into();
-    /// let _: BoundedVec<u8, 2, 4> = v.widen();
-    /// ```
-    pub fn widen<const MIN: usize, const MAX: usize>(self) -> NonEmptyBoundedVec<T, MIN, MAX, A> {
-        const {
-            assert!(
-                MIN <= L && U <= MAX,
-                "target does not cover the source bounds"
-            );
-        }
-        BoundedVec {
-            inner: self.inner,
-            witness: witnesses::non_empty(),
-        }
-    }
-
-    /// Checks the current length against narrower positive bounds, reusing the allocation.
-    /// Use `widen` to relax a bound.
+impl<T, const N: usize, A: Allocator> FixedVec<T, N, A> {
+    /// Keeps matching elements in order, reusing the allocation and retaining the maximum `N`.
     ///
     /// # Panics
     ///
-    /// **Panic-unsafe.** Dropping the vector on rejection can propagate a destructor panic.
-    pub fn try_narrow<const MIN: usize, const MAX: usize>(
-        self,
-    ) -> Result<NonEmptyBoundedVec<T, MIN, MAX, A>, BoundedVecOutOfBounds> {
-        const {
-            assert!(
-                L <= MIN && MAX <= U,
-                "target is not within the source bounds"
-            );
-        }
-        self.inner.try_into()
+    /// **Panic-unsafe.** Propagates predicate and destructor panics. The input is consumed.
+    pub fn filtered(self, keep: impl FnMut(&T) -> bool) -> EmptyBoundedVec<T, N, A> {
+        self.into_empty_allowed().filtered(keep)
     }
 
-    /// Keeps the allocation and disables resizing if there are exactly `N` items.
+    /// Maps elements and omits `None` results, retaining the maximum `N`.
     ///
     /// # Panics
     ///
-    /// **Panic-unsafe.** Dropping the vector on rejection can propagate a destructor panic.
-    pub fn try_fixed<const N: usize>(self) -> Result<FixedVec<T, N, A>, BoundedVecOutOfBounds> {
-        self.inner.try_into()
+    /// **Panic-unsafe.** Propagates callback, allocator clone and capacity panics.
+    pub fn filter_mapped<B>(self, f: impl FnMut(T) -> Option<B>) -> EmptyBoundedVec<B, N, A>
+    where
+        A: Clone,
+    {
+        self.into_empty_allowed().filter_mapped(f)
     }
 }
 
@@ -56,14 +29,6 @@ impl<T, const L: usize, const U: usize, Lower, Upper, A: Allocator>
 where
     Range<AllowsEmpty, Upper>: Witness<0, U>,
 {
-    /// Relaxes the minimum to zero, keeping the allocation and growth policy.
-    pub fn into_empty_allowed(self) -> PossiblyEmpty<T, U, Upper, A> {
-        BoundedVec {
-            inner: self.inner,
-            witness: Range::PROOF,
-        }
-    }
-
     /// Keeps matching elements in order, reusing the original allocation.
     /// The result may be empty, even when the input was nonempty.
     ///
@@ -95,39 +60,9 @@ where
     }
 }
 
-impl<T, const U: usize, Upper, A: Allocator> PossiblyEmpty<T, U, Upper, A>
-where
-    Range<AtLeast<1>, Upper>: Witness<1, U>,
-{
-    /// Checks for at least one element, preserving the upper bound and allocation.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Dropping the allocator on rejection can propagate a destructor panic.
-    pub fn try_non_empty(self) -> Result<AtLeastOne<T, U, Upper, A>, BoundedVecOutOfBounds> {
-        self.inner.try_into()
-    }
-}
-
 impl<T, const L: usize, const U: usize, Upper, A: Allocator>
     BoundedVec<T, L, U, Range<AtLeast<L>, Upper>, A>
 {
-    /// Returns `None` for empty input and validates both bounds otherwise.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Dropping a rejected input can propagate a destructor panic.
-    pub fn opt_empty_vec(v: Vec<T, A>) -> Result<Option<Self>, BoundedVecOutOfBounds>
-    where
-        Range<AtLeast<L>, Upper>: Witness<L, U>,
-    {
-        if v.is_empty() {
-            Ok(None)
-        } else {
-            Self::from_vec(v).map(Some)
-        }
-    }
-
     /// Removes adjacent duplicates. At least one element survives.
     ///
     /// # Panics

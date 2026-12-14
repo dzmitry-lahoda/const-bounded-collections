@@ -110,7 +110,8 @@ No features are enabled by default.
 | `schemars` | Enables `serde` and generates JSON schemas with item count bounds. |
 | `borsh` | Adds binary encoding and decoding with a one-, two- or four-byte length prefix. |
 | `borsh_schema` | Enables `borsh` and adds schema generation. |
-| `arbitrary` | Implements `proptest::Arbitrary`. |
+| `proptest` | Implements `proptest::arbitrary::Arbitrary` for property testing. |
+| `arbitrary` | Implements `arbitrary::Arbitrary<'a>` for generation from input bytes. |
 | `panic` | Adds explicit `*_or_panic` mutations and panicking slice operations such as `swap` and `split_at`. |
 | `nondeterministic` | Adds `sort_unstable*` methods that may reorder items with equal keys. |
 
@@ -118,11 +119,15 @@ Enabling `panic` keeps bounded `push`, `insert` and `extend` fallible. No
 feature exposes a mutable reference to the underlying `Vec`. Stable sorts
 are always available, as are slice operations through `as_mut_slice()`.
 
+Enable `proptest` and `arbitrary` independently or together. Both generate
+vectors with the `Global` allocator. The `arbitrary` implementation requires
+at least `L` input bytes for a vector with minimum length `L`.
+
 Serde and Borsh can serialize vectors with any allocator. Deserialization
-and proptest generation use `Global`. Serialization, deserialization and
-schema generation check at compile time that explicit bounds fit in `u32`.
-Full-range types keep their `usize::MAX` maximum. Borsh rejects actual
-lengths above `u32::MAX` and zero-sized elements.
+uses `Global`. Serde accepts bounds across the full `usize` range. Borsh
+and JSON schema generation check at compile time that explicit bounds fit
+in `u32`. Full-range types keep their `usize::MAX` maximum. Borsh rejects
+actual lengths above `u32::MAX` and zero-sized elements.
 
 ## Development
 

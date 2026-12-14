@@ -3,6 +3,27 @@ use core::convert::TryInto;
 use const_bounded_collections::*;
 
 #[test]
+fn full_range_witnesses_support_generic_dedup() {
+    use witnesses::{CanDedup, EmptyFullRange, NonEmptyFullRange, Range};
+
+    fn dedup<const L: usize, const U: usize, Lower: CanDedup, Upper>(
+        items: &mut BoundedVec<u8, L, U, Range<Lower, Upper>>,
+    ) {
+        items.dedup();
+    }
+
+    let mut optional: BoundedVec<u8, 0, { usize::MAX }, EmptyFullRange> = EmptyVec::new();
+    optional.extend([1, 1, 2]);
+    dedup(&mut optional);
+    assert_eq!(optional.as_slice(), &[1, 2]);
+
+    let mut required: BoundedVec<u8, 1, { usize::MAX }, NonEmptyFullRange<1>> = NonEmptyVec::new(3);
+    required.push(3);
+    dedup(&mut required);
+    assert_eq!(required.as_slice(), &[3]);
+}
+
+#[test]
 fn from_vec() {
     assert!(BoundedVec::<u8, 2, 8>::from_vec(vec![1, 2]).is_ok());
     assert!(BoundedVec::<u8, 2, 8>::from_vec(vec![]).is_err());
@@ -698,9 +719,9 @@ mod invariant_prop_tests {
     }
 }
 
-#[cfg(feature = "arbitrary")]
+#[cfg(feature = "proptest")]
 #[allow(clippy::len_zero)]
-mod arb_tests {
+mod proptest_tests {
     use super::*;
     use proptest::prelude::*;
 
@@ -709,5 +730,36 @@ mod arb_tests {
         fn const_bounded_collections_length_bounded(v: BoundedVec<u8, 1, 2>) {
             prop_assert!(1 <= v.len() && v.len() <= 2);
         }
+    }
+}
+
+#[cfg(feature = "arbitrary")]
+mod arbitrary_tests {
+    use super::*;
+    use arbitrary::{Arbitrary, Error, Unstructured};
+
+    #[test]
+    fn generates_required_elements_and_stops_at_the_upper_bound() {
+        type Items = BoundedVec<u8, 2, 3>;
+        let mut input = Unstructured::new(&[4, 5]);
+        assert_eq!(Items::arbitrary(&mut input).unwrap().as_slice(), &[4, 5]);
+        let mut input = Unstructured::new(&[4, 5, 1, 6, 1, 7]);
+        assert_eq!(Items::arbitrary(&mut input).unwrap().as_slice(), &[4, 5, 6]);
+        assert_eq!(input.take_rest(), &[1, 7]);
+    }
+
+    #[test]
+    fn supports_fixed_empty_and_full_range_vectors() {
+        let mut input = Unstructured::new(&[1, 2, 3]);
+        let pair: FixedVec<u8, 2> = input.arbitrary().unwrap();
+        assert_eq!(pair.as_slice(), &[1, 2]);
+        let rest: NonEmptyVec<u8> = input.arbitrary().unwrap();
+        assert_eq!(rest.as_slice(), &[3]);
+        let empty: EmptyBoundedVec<u8, 0> = input.arbitrary().unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(
+            NonEmptyVec::<u8>::arbitrary(&mut input),
+            Err(Error::NotEnoughData)
+        );
     }
 }

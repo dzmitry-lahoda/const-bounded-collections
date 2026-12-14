@@ -16,85 +16,6 @@ pub enum InsertError<T> {
     Full(T),
 }
 
-impl<T, const U: usize, Upper> BoundedVec<T, 0, U, Range<AllowsEmpty, Upper>>
-where
-    Range<AllowsEmpty, Upper>: Witness<0, U>,
-{
-    /// Creates an empty vector with at least the requested allocation capacity.
-    /// Reserving more than `U` elements does not increase the length limit.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Panics if the allocation would exceed `isize::MAX` bytes.
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            inner: Vec::with_capacity(capacity),
-            witness: Range::PROOF,
-        }
-    }
-}
-
-impl<T, const U: usize, Upper> BoundedVec<T, 1, U, Range<AtLeast<1>, Upper>>
-where
-    Range<AtLeast<1>, Upper>: Witness<1, U>,
-{
-    /// Creates a vector containing just `first`.
-    pub fn new(first: T) -> Self {
-        Self::from([first])
-    }
-
-    /// Creates a vector containing `first` with capacity for at least
-    /// `capacity` elements in total. The length limit remains `U`.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Panics if the allocation would exceed `isize::MAX` bytes.
-    pub fn with_capacity(capacity: usize, first: T) -> Self {
-        let mut inner = Vec::with_capacity(capacity.max(1));
-        inner.push(first);
-        Self {
-            inner,
-            witness: Range::PROOF,
-        }
-    }
-}
-
-impl<T, const U: usize, Upper, A: Allocator> BoundedVec<T, 1, U, Range<AtLeast<1>, Upper>, A>
-where
-    Range<AtLeast<1>, Upper>: Witness<1, U>,
-{
-    /// Prepends `first` to `rest`, reusing its allocator and any spare capacity.
-    ///
-    /// # Errors
-    ///
-    /// Returns the excess over `U` if the head and tail do not fit.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Capacity overflow or a rejected element's destructor can panic.
-    pub fn from_head_tail(first: T, mut rest: Vec<T, A>) -> Result<Self, BoundedVecOutOfBounds> {
-        check_growth(1, rest.len(), U)?;
-        rest.insert(0, first);
-        Ok(Self {
-            inner: rest,
-            witness: Range::PROOF,
-        })
-    }
-}
-
-// Compare against the space left instead of adding two lengths. Even a Vec
-// of usize::MAX zero-sized elements can report the exact excess this way.
-fn check_growth(len: usize, additional: usize, upper: usize) -> Result<(), BoundedVecOutOfBounds> {
-    let remaining = upper - len;
-    if additional > remaining {
-        return Err(BoundedVecOutOfBounds::UpperBoundError {
-            upper_bound: upper,
-            got_larger_by: additional - remaining,
-        });
-    }
-    Ok(())
-}
-
 impl<T, const L: usize, const U: usize, Lower, Upper, A: Allocator>
     BoundedVec<T, L, U, Range<Lower, Upper>, A>
 {
@@ -161,12 +82,12 @@ impl<T, const L: usize, const U: usize, Lower, A: Allocator>
     BoundedVec<T, L, U, Range<Lower, Limited<U>>, A>
 {
     /// Whether the length has reached the logical upper bound.
-    pub fn is_full(&self) -> bool {
+    pub const fn is_full(&self) -> bool {
         self.len() == U
     }
 
     /// How many more elements the bounds allow, regardless of allocation.
-    pub fn remaining_capacity(&self) -> usize {
+    pub const fn remaining_capacity(&self) -> usize {
         U - self.len()
     }
 

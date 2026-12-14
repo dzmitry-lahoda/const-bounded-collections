@@ -8,6 +8,8 @@ const _: () = {
     assert!(VALUE.len() == 0);
     assert!(VALUE.is_empty());
     assert!(VALUE.capacity() == 0);
+    assert!(!VALUE.is_full());
+    assert!(VALUE.remaining_capacity() == 4);
     assert!(VALUE.as_vec().is_empty());
     assert!(VALUE.as_slice().is_empty());
     assert!(VALUE.first().is_none());
@@ -45,6 +47,8 @@ const MUTATED_EMPTY: EmptyBoundedVec<u8, 4> = {
 // Const functions also verify the nonempty accessors without requiring a
 // heap-allocated vector to be constructed during constant evaluation.
 const fn endpoints<const L: usize>(value: &BoundedVec<u8, L, 4>) -> (u8, u8) {
+    assert!(value.is_at_lower_bound() == (value.len() == L));
+    assert!(value.removable_len() == value.len() - L);
     let (first, tail) = value.split_first();
     let (last, head) = value.split_last();
     assert!(*first == *value.first());

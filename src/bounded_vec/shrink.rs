@@ -1,12 +1,7 @@
 use super::*;
 use core::num::NonZeroUsize;
 use core::ops::RangeBounds;
-
-/// Lower bounds preserved by removing adjacent duplicates in place.
-pub trait CanDedup {}
-
-impl CanDedup for AllowsEmpty {}
-impl CanDedup for AtLeast<1> {}
+use witnesses::CanDedup;
 
 impl<T, const L: usize, const U: usize, Lower: CanDedup, Upper, A: Allocator>
     BoundedVec<T, L, U, Range<Lower, Upper>, A>
@@ -141,12 +136,12 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
     BoundedVec<T, L, U, Range<AtLeast<L>, Upper>, A>
 {
     /// Number of items that can be removed without violating the minimum.
-    pub fn removable_len(&self) -> usize {
+    pub const fn removable_len(&self) -> usize {
         self.len() - L
     }
 
     /// Whether removing one more element would violate the minimum length.
-    pub fn is_at_lower_bound(&self) -> bool {
+    pub const fn is_at_lower_bound(&self) -> bool {
         self.len() == L
     }
 
@@ -356,6 +351,19 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
     pub fn remove_or_panic(&mut self, index: usize) -> T {
         let Ok(item) = self.remove(index) else {
             panic!("cannot remove, already at lower bound {L}");
+        };
+        item
+    }
+
+    /// Replaces the indexed item with the last and returns the removed item.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Panics before mutation if `index >= self.len()` or the length is `L`.
+    #[track_caller]
+    pub fn swap_remove_or_panic(&mut self, index: usize) -> T {
+        let Ok(item) = self.swap_remove(index) else {
+            panic!("cannot swap_remove, already at lower bound {L}");
         };
         item
     }
