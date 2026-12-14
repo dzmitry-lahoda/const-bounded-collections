@@ -1,5 +1,4 @@
 use super::*;
-use core::num::NonZeroUsize;
 use core::ops::RangeBounds;
 use witnesses::CanDedup;
 
@@ -45,6 +44,32 @@ impl<T, const L: usize, const U: usize, Lower: CanDedup, Upper, A: Allocator>
     /// modified or removed. A nonempty vector keeps at least one item.
     pub fn dedup_by_key<K: PartialEq>(&mut self, key: impl FnMut(&mut T) -> K) {
         self.inner.dedup_by_key(key);
+    }
+}
+
+impl<T, const L: usize, const U: usize, Lower, Upper, A: Allocator>
+    BoundedVec<T, L, U, Range<Lower, Upper>, A>
+{
+    fn check_removal(&self, index: usize) -> Result<(), BoundedVecOutOfBounds> {
+        if index >= self.len() {
+            return Err(BoundedVecOutOfBounds::InvalidIndex {
+                index,
+                len: self.len(),
+            });
+        }
+        check_len::<L, U>(self.len() - 1)
+    }
+
+    /// Removes an item in order, checking the index before the minimum length.
+    pub fn try_remove(&mut self, index: usize) -> Result<T, BoundedVecOutOfBounds> {
+        self.check_removal(index)?;
+        Ok(self.inner.remove(index))
+    }
+
+    /// Replaces the indexed item with the last, checking the index before the minimum length.
+    pub fn try_swap_remove(&mut self, index: usize) -> Result<T, BoundedVecOutOfBounds> {
+        self.check_removal(index)?;
+        Ok(self.inner.swap_remove(index))
     }
 }
 
@@ -156,42 +181,16 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
         self.pop()
     }
 
-    /// Removes the indexed item in order, unless doing so would violate the minimum.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Panics before mutation if `index >= self.len()`, even at the minimum.
-    #[track_caller]
+    /// Removes the indexed item in order. An invalid index or a lower-bound
+    /// violation leaves the vector unchanged.
     pub fn remove(&mut self, index: usize) -> Result<T, BoundedVecOutOfBounds> {
-        self.check_removal(index)?;
-        Ok(self.inner.remove(index))
+        self.try_remove(index)
     }
 
-    /// Equivalent to [`remove`](Self::remove). Returns an error at the minimum length.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Panics before mutation if `index >= self.len()`, even at the minimum.
-    #[track_caller]
-    pub fn try_remove(&mut self, index: usize) -> Result<T, BoundedVecOutOfBounds> {
-        self.remove(index)
-    }
-
-    /// Replaces the indexed item with the last, unless already at the minimum.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Panics before mutation if `index >= self.len()`, even at the minimum.
-    #[track_caller]
+    /// Replaces the indexed item with the last. An invalid index or a lower-bound
+    /// violation leaves the vector unchanged.
     pub fn swap_remove(&mut self, index: usize) -> Result<T, BoundedVecOutOfBounds> {
-        self.check_removal(index)?;
-        Ok(self.inner.swap_remove(index))
-    }
-
-    #[track_caller]
-    fn check_removal(&self, index: usize) -> Result<(), BoundedVecOutOfBounds> {
-        assert!(index < self.len(), "removal index out of bounds");
-        check_len::<L, U>(self.len() - 1)
+        self.try_swap_remove(index)
     }
 
     /// Keeps at most the first `len` items. Rejects `len < L` without mutation.
@@ -206,14 +205,14 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
         Ok(())
     }
 
-    /// Like [`truncate`](Self::truncate), with a nonzero target length.
+    /// Equivalent to [`truncate`](Self::truncate).
     /// A target below `L` leaves the vector unchanged and returns an error.
     ///
     /// # Panics
     ///
     /// **Panic-unsafe.** A destructor may panic after truncation. At least `L` items remain.
-    pub fn try_truncate(&mut self, len: NonZeroUsize) -> Result<(), BoundedVecOutOfBounds> {
-        self.truncate(len.get())
+    pub fn try_truncate(&mut self, len: usize) -> Result<(), BoundedVecOutOfBounds> {
+        self.truncate(len)
     }
 
     /// Keeps exactly the first `L` items.
@@ -349,6 +348,7 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
     /// **Panic-unsafe.** Panics before mutation if `index >= self.len()` or the length is `L`.
     #[track_caller]
     pub fn remove_or_panic(&mut self, index: usize) -> T {
+        assert!(index < self.len(), "removal index out of bounds");
         let Ok(item) = self.remove(index) else {
             panic!("cannot remove, already at lower bound {L}");
         };
@@ -362,6 +362,7 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
     /// **Panic-unsafe.** Panics before mutation if `index >= self.len()` or the length is `L`.
     #[track_caller]
     pub fn swap_remove_or_panic(&mut self, index: usize) -> T {
+        assert!(index < self.len(), "removal index out of bounds");
         let Ok(item) = self.swap_remove(index) else {
             panic!("cannot swap_remove, already at lower bound {L}");
         };
@@ -375,7 +376,7 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
     /// **Panic-unsafe.** A target below `L` panics before mutation. A destructor
     /// may panic after truncation. At least `L` items remain.
     #[track_caller]
-    pub fn truncate_or_panic(&mut self, len: NonZeroUsize) {
+    pub fn truncate_or_panic(&mut self, len: usize) {
         if self.try_truncate(len).is_err() {
             panic!("cannot truncate to {len}, below lower bound {L}");
         }
@@ -433,18 +434,18 @@ where
 
     /// Removes a range in place only if at least `L` elements would remain.
     /// Returns the removed items in a possibly empty vector with the same
-    /// growth policy. A lower-bound error leaves the original intact.
+    /// growth policy. Invalid ranges and lower-bound errors leave the original intact.
     ///
     /// # Panics
     ///
-    /// **Panic-unsafe.** A reversed or out-of-bounds range, or a panic from cloning the
-    /// allocator, occurs before mutation.
+    /// **Panic-unsafe.** Cloning the allocator can panic before mutation.
     #[track_caller]
     pub fn try_drain(
         &mut self,
         range: impl RangeBounds<usize>,
     ) -> Result<PossiblyEmpty<T, U, Upper, A>, BoundedVecOutOfBounds> {
-        let range = checked_range(range, self.len());
+        let range = try_range(range, self.len())
+            .ok_or(BoundedVecOutOfBounds::InvalidRange { len: self.len() })?;
         check_len::<L, U>(self.len() - range.len())?;
         Ok(self.extract(range))
     }
@@ -509,24 +510,20 @@ where
 
 #[track_caller]
 fn checked_range(range: impl RangeBounds<usize>, len: usize) -> core::ops::Range<usize> {
+    try_range(range, len).unwrap_or_else(|| panic!("invalid drain range for length {len}"))
+}
+
+fn try_range(range: impl RangeBounds<usize>, len: usize) -> Option<core::ops::Range<usize>> {
     use core::ops::Bound::{Excluded, Included, Unbounded};
     let start = match range.start_bound() {
         Unbounded => 0,
         Included(&n) => n,
-        Excluded(&n) => n
-            .checked_add(1)
-            .unwrap_or_else(|| panic!("range start overflow")),
+        Excluded(&n) => n.checked_add(1)?,
     };
     let end = match range.end_bound() {
         Unbounded => len,
         Excluded(&n) => n,
-        Included(&n) => n
-            .checked_add(1)
-            .unwrap_or_else(|| panic!("range end overflow")),
+        Included(&n) => n.checked_add(1)?,
     };
-    assert!(
-        start <= end && end <= len,
-        "invalid drain range {start}..{end} for length {len}"
-    );
-    start..end
+    (start <= end && end <= len).then_some(start..end)
 }

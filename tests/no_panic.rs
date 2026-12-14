@@ -1,12 +1,15 @@
 //! Release builds verify these concrete paths at link time. Arbitrary iterators,
-//! element destructors and invalid insertion indices can still panic.
+//! element destructors and custom allocators can still panic.
 use const_bounded_collections::{BoundedVec, EmptyBoundedVec, NonEmptyVec};
 
 #[cfg_attr(not(debug_assertions), no_panic::no_panic)]
 fn fallible_growth() -> bool {
     // Zero-sized items exercise the successful path without calling an allocator.
     let mut vector = EmptyBoundedVec::<(), 4>::new();
-    vector.try_push(()).is_ok()
+    vector.try_insert(usize::MAX, ()).is_err()
+        && vector.try_remove(0).is_err()
+        && vector.try_swap_remove(0).is_err()
+        && vector.try_push(()).is_ok()
         && vector.try_extend([(); 2]).is_ok()
         && vector.try_extend([(); 2]).is_err()
         && vector.try_insert(1, ()).is_ok()

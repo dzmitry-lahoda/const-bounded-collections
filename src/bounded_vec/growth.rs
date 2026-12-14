@@ -19,28 +19,35 @@ pub enum InsertError<T> {
 impl<T, const L: usize, const U: usize, Lower, Upper, A: Allocator>
     BoundedVec<T, L, U, Range<Lower, Upper>, A>
 {
-    /// Appends an element, returning it and a bounds error if the vector is full.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Panics before insertion if the allocation would exceed `isize::MAX` bytes.
+    fn reserve_one(&mut self) -> Result<(), BoundedVecOutOfBounds> {
+        check_growth(self.len(), 1, U)?;
+        self.inner
+            .try_reserve(1)
+            .map_err(|_| BoundedVecOutOfBounds::ReservationFailed)
+    }
+
+    /// Appends an element, returning it on a length or allocation error.
     pub fn try_push(&mut self, item: T) -> Result<(), (T, BoundedVecOutOfBounds)> {
-        if let Err(error) = check_growth(self.len(), 1, U) {
+        if let Err(error) = self.reserve_one() {
             return Err((item, error));
         }
         self.inner.push(item);
         Ok(())
     }
 
-    /// Inserts an element, returning it and a bounds error if the vector is full.
-    ///
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** If there is room, panics before insertion when
-    /// `index > self.len()` or the allocation would exceed `isize::MAX` bytes.
-    #[track_caller]
+    /// Inserts an element, returning it unchanged on an invalid index, full
+    /// vector, or allocation failure. The index is checked first.
     pub fn try_insert(&mut self, index: usize, item: T) -> Result<(), (T, BoundedVecOutOfBounds)> {
-        if let Err(error) = check_growth(self.len(), 1, U) {
+        if index > self.len() {
+            return Err((
+                item,
+                BoundedVecOutOfBounds::InvalidIndex {
+                    index,
+                    len: self.len(),
+                },
+            ));
+        }
+        if let Err(error) = self.reserve_one() {
             return Err((item, error));
         }
         self.inner.insert(index, item);
@@ -59,8 +66,8 @@ impl<T, const L: usize, const U: usize, Lower, Upper, A: Allocator>
     ///
     /// # Panics
     ///
-    /// **Panic-unsafe.** A panic from the iterator, a destructor or a capacity
-    /// overflow can leave a prefix appended. The length stays within bounds.
+    /// **Panic-unsafe.** A panic from the iterator or a destructor can leave
+    /// a prefix appended. The length stays within bounds.
     pub fn try_extend(
         &mut self,
         items: impl IntoIterator<Item = T>,
@@ -97,7 +104,11 @@ impl<T, const L: usize, const U: usize, Lower, A: Allocator>
     ///
     /// **Panic-unsafe.** Panics before insertion if the allocation would exceed `isize::MAX` bytes.
     pub fn push(&mut self, item: T) -> Result<(), PushError<T>> {
-        self.try_push(item).map_err(|(item, _)| PushError(item))
+        if self.is_full() {
+            return Err(PushError(item));
+        }
+        self.inner.push(item);
+        Ok(())
     }
 
     /// Inserts at `index`. An invalid index or full vector returns the item.
@@ -109,8 +120,11 @@ impl<T, const L: usize, const U: usize, Lower, A: Allocator>
         if index > self.len() {
             return Err(InsertError::InvalidIndex(item));
         }
-        self.try_insert(index, item)
-            .map_err(|(item, _)| InsertError::Full(item))
+        if self.is_full() {
+            return Err(InsertError::Full(item));
+        }
+        self.inner.insert(index, item);
+        Ok(())
     }
 
     /// Appends items using [`Self::try_extend`]. A bounds error leaves the
@@ -118,8 +132,8 @@ impl<T, const L: usize, const U: usize, Lower, A: Allocator>
     ///
     /// # Panics
     ///
-    /// **Panic-unsafe.** A panic from the iterator, a destructor or a capacity
-    /// overflow can leave a prefix appended. The length stays within bounds.
+    /// **Panic-unsafe.** A panic from the iterator or a destructor can leave
+    /// a prefix appended. The length stays within bounds.
     pub fn extend(
         &mut self,
         items: impl IntoIterator<Item = T>,
@@ -161,7 +175,7 @@ impl<T, const L: usize, const U: usize, Lower, A: Allocator>
     #[cfg(feature = "panic")]
     #[track_caller]
     pub fn push_or_panic(&mut self, item: T) {
-        if self.try_push(item).is_err() {
+        if self.push(item).is_err() {
             panic!("Cannot push item: already at upper bound {U}");
         }
     }
@@ -175,8 +189,10 @@ impl<T, const L: usize, const U: usize, Lower, A: Allocator>
     #[cfg(feature = "panic")]
     #[track_caller]
     pub fn insert_or_panic(&mut self, index: usize, item: T) {
-        if self.try_insert(index, item).is_err() {
-            panic!("Cannot insert item: already at upper bound {U}");
+        match self.insert(index, item) {
+            Ok(()) => {}
+            Err(InsertError::InvalidIndex(_)) => panic!("invalid insertion index {index}"),
+            Err(InsertError::Full(_)) => panic!("Cannot insert item: already at upper bound {U}"),
         }
     }
 

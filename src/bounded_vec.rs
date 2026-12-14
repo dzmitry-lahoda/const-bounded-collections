@@ -123,9 +123,26 @@ impl<T: Hash, const L: usize, const U: usize, W, A: Allocator> Hash for BoundedV
     }
 }
 
-/// The distance between a rejected length and the nearest allowed length.
+/// A rejected length, index, or range.
 #[derive(Error, PartialEq, Eq, Debug, Clone)]
 pub enum BoundedVecOutOfBounds {
+    /// The requested position is invalid for the operation.
+    #[error("invalid index {index} for length {len}")]
+    InvalidIndex {
+        /// Requested position.
+        index: usize,
+        /// Current length.
+        len: usize,
+    },
+    /// The requested range is reversed, overflows, or exceeds the current length.
+    #[error("invalid range for length {len}")]
+    InvalidRange {
+        /// Current length.
+        len: usize,
+    },
+    /// The allocator could not reserve space for another element.
+    #[error("unable to reserve space for another element")]
+    ReservationFailed,
     /// The length is below the minimum.
     #[error("Lower bound violation: smaller by {got_smaller_by} than {lower_bound}")]
     LowerBoundError {

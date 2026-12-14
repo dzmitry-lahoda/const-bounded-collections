@@ -364,9 +364,9 @@ fn non_empty_vec_panicking_operations() {
 
     // truncate succeeds when len >= L
     let mut v: BoundedVec<i32, 2, 6> = vec![1, 2, 3, 4, 5].try_into().unwrap();
-    v.truncate_or_panic(core::num::NonZero::new(3).unwrap());
+    v.truncate_or_panic(3);
     assert_eq!(v.as_slice(), &[1, 2, 3]);
-    v.truncate_or_panic(core::num::NonZero::new(2).unwrap());
+    v.truncate_or_panic(2);
     assert_eq!(v.as_slice(), &[1, 2]);
 
     // retain succeeds when retained count >= L
@@ -396,18 +396,18 @@ fn non_empty_remove_panics_at_lower_bound() {
 #[should_panic(expected = "below lower bound")]
 fn non_empty_truncate_panics_below_lower_bound() {
     let mut v: BoundedVec<i32, 2, 4> = vec![1, 2, 3].try_into().unwrap();
-    v.truncate_or_panic(core::num::NonZero::new(1).unwrap());
+    v.truncate_or_panic(1);
 }
 
 #[test]
 fn non_empty_try_truncate_preserves_bounds() {
     let mut v: BoundedVec<i32, 2, 4> = vec![1, 2, 3].try_into().unwrap();
-    assert!(v.try_truncate(core::num::NonZero::new(1).unwrap()).is_err());
+    assert!(v.try_truncate(0).is_err());
+    assert!(v.try_truncate(1).is_err());
     assert_eq!(v.as_slice(), &[1, 2, 3]);
-    v.try_truncate(core::num::NonZero::new(2).unwrap()).unwrap();
+    v.try_truncate(2).unwrap();
     assert_eq!(v.as_slice(), &[1, 2]);
-    v.try_truncate(core::num::NonZero::new(usize::MAX).unwrap())
-        .unwrap();
+    v.try_truncate(usize::MAX).unwrap();
     assert_eq!(v.as_slice(), &[1, 2]);
 }
 

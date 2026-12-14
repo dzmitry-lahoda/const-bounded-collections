@@ -162,7 +162,10 @@ fn consuming_drain_preserves_bounds_allocator_and_order() {
 fn in_place_drain_checks_before_mutation() {
     let mut data: BoundedVec<u8, 2, 5> = vec![1, 2, 3, 4].try_into().unwrap();
     assert!(data.try_drain(..).is_err());
-    assert!(catch_unwind(AssertUnwindSafe(|| data.try_drain(1..=usize::MAX))).is_err());
+    assert_eq!(
+        data.try_drain(1..=usize::MAX),
+        Err(BoundedVecOutOfBounds::InvalidRange { len: 3 })
+    );
     assert_eq!(data.as_slice(), &[1, 2, 3, 4]);
     let removed: EmptyBoundedVec<u8, 5> = data.try_drain(1..=2).unwrap();
     assert_eq!(removed.as_slice(), &[2, 3]);
