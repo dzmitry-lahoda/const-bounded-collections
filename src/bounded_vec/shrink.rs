@@ -1,5 +1,57 @@
 use super::*;
+use core::num::NonZeroUsize;
 use core::ops::RangeBounds;
+
+/// Lower bounds preserved by removing adjacent duplicates in place.
+pub trait CanDedup {}
+
+impl CanDedup for AllowsEmpty {}
+impl CanDedup for AtLeast<1> {}
+
+impl<T, const L: usize, const U: usize, Lower: CanDedup, Upper, A: Allocator>
+    BoundedVec<T, L, U, Range<Lower, Upper>, A>
+{
+    /// Removes adjacent duplicates in place for a minimum length of zero or one.
+    /// For larger minimum lengths, use `try_dedup`.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Comparison or destructor panics can leave some duplicates
+    /// removed. A nonempty vector keeps at least one item.
+    ///
+    /// ```compile_fail
+    /// use const_bounded_collections::BoundedVec;
+    /// let mut data: BoundedVec<u8, 2, 4> = [1, 1].into();
+    /// data.dedup();
+    /// ```
+    pub fn dedup(&mut self)
+    where
+        T: PartialEq,
+    {
+        self.inner.dedup();
+    }
+
+    /// Removes adjacent duplicates in place, comparing the later item first
+    /// as in [`Vec::dedup_by`].
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** A predicate or destructor panic can leave elements
+    /// modified or removed. A nonempty vector keeps at least one item.
+    pub fn dedup_by(&mut self, same_bucket: impl FnMut(&mut T, &mut T) -> bool) {
+        self.inner.dedup_by(same_bucket);
+    }
+
+    /// Removes adjacent items with equal keys in place.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** A key, comparison or destructor panic can leave elements
+    /// modified or removed. A nonempty vector keeps at least one item.
+    pub fn dedup_by_key<K: PartialEq>(&mut self, key: impl FnMut(&mut T) -> K) {
+        self.inner.dedup_by_key(key);
+    }
+}
 
 impl<T, const U: usize, Upper, A: Allocator> BoundedVec<T, 0, U, Range<AllowsEmpty, Upper>, A> {
     /// Removes the last element, returning `None` if empty.
@@ -104,6 +156,11 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
         Ok(access::guaranteed(self.inner.pop()))
     }
 
+    /// Equivalent to [`pop`](Self::pop). Returns an error at the minimum length.
+    pub fn try_pop(&mut self) -> Result<T, BoundedVecOutOfBounds> {
+        self.pop()
+    }
+
     /// Removes the indexed item in order, unless doing so would violate the minimum.
     ///
     /// # Panics
@@ -113,6 +170,16 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
     pub fn remove(&mut self, index: usize) -> Result<T, BoundedVecOutOfBounds> {
         self.check_removal(index)?;
         Ok(self.inner.remove(index))
+    }
+
+    /// Equivalent to [`remove`](Self::remove). Returns an error at the minimum length.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Panics before mutation if `index >= self.len()`, even at the minimum.
+    #[track_caller]
+    pub fn try_remove(&mut self, index: usize) -> Result<T, BoundedVecOutOfBounds> {
+        self.remove(index)
     }
 
     /// Replaces the indexed item with the last, unless already at the minimum.
@@ -142,6 +209,16 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
         check_len::<L, U>(len.min(self.len()))?;
         self.inner.truncate(len);
         Ok(())
+    }
+
+    /// Like [`truncate`](Self::truncate), with a nonzero target length.
+    /// A target below `L` leaves the vector unchanged and returns an error.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** A destructor may panic after truncation. At least `L` items remain.
+    pub fn try_truncate(&mut self, len: NonZeroUsize) -> Result<(), BoundedVecOutOfBounds> {
+        self.truncate(len.get())
     }
 
     /// Keeps exactly the first `L` items.
@@ -184,6 +261,133 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator>
         }
         self.inner.truncate(kept);
         Ok(())
+    }
+
+    /// Equivalent to [`retain`](Self::retain). Returns an error without removing
+    /// any items if fewer than `L` would remain.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** A predicate, allocator clone or capacity panic happens before
+    /// removal. A destructor can panic after removal. At least `L` items remain.
+    pub fn try_retain(&mut self, keep: impl FnMut(&T) -> bool) -> Result<(), BoundedVecOutOfBounds>
+    where
+        A: Clone,
+    {
+        self.retain(keep)
+    }
+}
+
+impl<T: Clone, const L: usize, const U: usize, Upper, A: Allocator + Clone>
+    BoundedVec<T, L, U, Range<AtLeast<L>, Upper>, A>
+{
+    /// Removes adjacent duplicates on a clone. Returns an error without replacing
+    /// the original if fewer than `L` items would remain.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Cloning or comparison can panic before replacement.
+    /// A destructor can panic before or after replacement. The bounds always hold.
+    pub fn try_dedup(&mut self) -> Result<(), BoundedVecOutOfBounds>
+    where
+        T: PartialEq,
+    {
+        self.try_dedup_by(|a, b| a == b)
+    }
+
+    /// Runs [`Vec::dedup_by`] on a clone, comparing the later item first. Replaces
+    /// the original only if at least `L` items remain. Changes to shared state
+    /// inside cloned items cannot be rolled back.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Cloning or predicate panics leave the original in place.
+    /// A destructor can panic before or after replacement. The bounds always hold.
+    pub fn try_dedup_by(
+        &mut self,
+        same_bucket: impl FnMut(&mut T, &mut T) -> bool,
+    ) -> Result<(), BoundedVecOutOfBounds> {
+        let mut candidate = self.inner.clone();
+        candidate.dedup_by(same_bucket);
+        check_len::<L, U>(candidate.len())?;
+        // Install the validated result before dropping any original item.
+        core::mem::swap(&mut self.inner, &mut candidate);
+        Ok(())
+    }
+
+    /// Removes adjacent items with equal keys on a clone. Returns an error
+    /// without replacing the original if fewer than `L` items would remain.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Cloning, key or comparison panics happen before replacement.
+    /// A destructor can panic before or after replacement. The bounds always hold.
+    pub fn try_dedup_by_key<K: PartialEq>(
+        &mut self,
+        mut key: impl FnMut(&mut T) -> K,
+    ) -> Result<(), BoundedVecOutOfBounds> {
+        self.try_dedup_by(|a, b| key(a) == key(b))
+    }
+}
+
+#[cfg(feature = "panic")]
+impl<T, const L: usize, const U: usize, Upper, A: Allocator>
+    BoundedVec<T, L, U, Range<AtLeast<L>, Upper>, A>
+{
+    /// Removes and returns the last item.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Panics before mutation if the length is already `L`.
+    #[track_caller]
+    pub fn pop_or_panic(&mut self) -> T {
+        let Ok(item) = self.pop() else {
+            panic!("cannot pop, already at lower bound {L}");
+        };
+        item
+    }
+
+    /// Removes the indexed item and shifts following items left.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Panics before mutation if `index >= self.len()` or the length is `L`.
+    #[track_caller]
+    pub fn remove_or_panic(&mut self, index: usize) -> T {
+        let Ok(item) = self.remove(index) else {
+            panic!("cannot remove, already at lower bound {L}");
+        };
+        item
+    }
+
+    /// Keeps at most the first `len` items.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** A target below `L` panics before mutation. A destructor
+    /// may panic after truncation. At least `L` items remain.
+    #[track_caller]
+    pub fn truncate_or_panic(&mut self, len: NonZeroUsize) {
+        if self.try_truncate(len).is_err() {
+            panic!("cannot truncate to {len}, below lower bound {L}");
+        }
+    }
+
+    /// Keeps the items for which the predicate returns true, in order.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** Panics before removal if fewer than `L` items would remain,
+    /// capacity overflows, or the predicate or allocator clone panics. A destructor
+    /// may panic after removal. At least `L` items remain.
+    #[track_caller]
+    pub fn retain_or_panic(&mut self, keep: impl FnMut(&T) -> bool)
+    where
+        A: Clone,
+    {
+        if let Err(error) = self.retain(keep) {
+            panic!("cannot retain items, {error}");
+        }
     }
 }
 
@@ -235,6 +439,33 @@ where
         let range = checked_range(range, self.len());
         check_len::<L, U>(self.len() - range.len())?;
         Ok(self.extract(range))
+    }
+
+    /// Removes as much of `range` as possible while leaving at least `L` items.
+    /// If necessary, shortens the range at the end. Removal finishes before
+    /// returning the owning iterator, so forgetting it cannot shorten the vector.
+    ///
+    /// # Panics
+    ///
+    /// **Panic-unsafe.** A reversed or out-of-bounds range, or an allocator clone
+    /// panic, causes a panic before mutation. Dropping the iterator may panic
+    /// when dropping unconsumed items after removal.
+    ///
+    /// ```
+    /// use const_bounded_collections::BoundedVec;
+    /// let mut data: BoundedVec<u8, 2, 5> = vec![1, 2, 3, 4, 5].try_into().unwrap();
+    /// assert_eq!(data.drain_clamped(1..).collect::<Vec<_>>(), [2, 3, 4]);
+    /// assert_eq!(data.as_slice(), &[1, 5]);
+    /// assert_eq!(data.drain_clamped(..).next(), None);
+    /// ```
+    #[track_caller]
+    pub fn drain_clamped(
+        &mut self,
+        range: impl RangeBounds<usize>,
+    ) -> <Vec<T, A> as IntoIterator>::IntoIter {
+        let range = checked_range(range, self.len());
+        let count = range.len().min(self.removable_len());
+        self.extract(range.start..range.start + count).into_iter()
     }
 }
 

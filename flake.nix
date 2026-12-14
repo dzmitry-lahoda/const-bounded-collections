@@ -10,26 +10,54 @@
   outputs =
     { nixpkgs, rust-overlay, ... }:
     let
-      system = "x86_64-linux";
-      pkgs = import nixpkgs {
-        inherit system;
-        overlays = [ rust-overlay.overlays.default ];
-      };
+      forAllSystems = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-darwin"
+      ];
+      pkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          overlays = [ rust-overlay.overlays.default ];
+        };
     in
     {
-      devShells.${system}.default = pkgs.mkShell {
-        buildInputs = with pkgs; [
-          rust-bin.stable.latest.default
-          cargo-hack
-        ];
-      };
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+        in
+        {
+          default = pkgs.mkShell {
+            buildInputs = with pkgs; [
+              rust-bin.stable.latest.default
+              cargo-hack
+            ];
+          };
+        }
+      );
 
-      packages.${system}.check = pkgs.writeShellScriptBin "check" ''
-        set -e
-        cargo hack check --feature-powerset --no-dev-deps
-        cargo hack test --each-feature
-        cargo fmt --all -- --check --color always
-        cargo hack clippy --each-feature
-      '';
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
+        in
+        {
+          check = pkgs.writeShellApplication {
+            name = "check";
+            runtimeInputs = [
+              pkgs.rust-bin.stable.latest.default
+              pkgs.cargo-hack
+            ];
+            text = ''
+              cargo hack check --feature-powerset --no-dev-deps
+              cargo hack test --each-feature
+              cargo hack clippy --each-feature
+              cargo test --release --all-features --test no_panic
+              cargo fmt --all -- --check --color always
+            '';
+          };
+        }
+      );
     };
 }

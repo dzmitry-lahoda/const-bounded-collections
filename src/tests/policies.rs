@@ -201,3 +201,11 @@ fn changing_bounds_reuses_storage() {
     let zero: FixedVec<u8, 0> = [].into();
     assert_eq!(zero.into_array(), [0u8; 0]);
 }
+
+#[test]
+fn full_range_extends_from_borrowed_elements() {
+    let items = [vec![2], vec![3]];
+    let mut data = NonEmptyVec::new(vec![1]);
+    data.extend(&items);
+    assert_eq!(&data[1..], &items);
+}

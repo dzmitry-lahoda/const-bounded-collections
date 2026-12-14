@@ -1,7 +1,4 @@
-[![Coverage Status](https://coveralls.io/repos/github/ergoplatform/bounded-vec/badge.svg?branch=develop)](https://coveralls.io/github/ergoplatform/bounded-vec?branch=develop)
-[![Latest Version](https://img.shields.io/crates/v/bounded-vec.svg)](https://crates.io/crates/bounded-vec) [![Documentation](https://docs.rs/bounded-vec/badge.svg)](https://docs.rs/crate/bounded-vec)
-
-## const-bounded-collections
+# const-bounded-collections
 
 `BoundedVec` wraps a Rust `Vec` with inclusive length bounds. The crate requires
 Rust 1.100 or newer and supports `#![no_std]` with `alloc`.
@@ -24,7 +21,9 @@ capacity overflow. Serialization features do not change these policies.
 Nonempty vectors return references directly from `first` and `last`.
 Possibly empty vectors return `Option` and also provide `is_empty` and `clear`.
 All vectors offer `as_mut_slice()` for operations such as sorting, reversing
-and swapping elements without changing the length.
+and swapping elements without changing the length. The range witnesses use
+[kitness](https://github.com/dzmitry-lahoda/kitness) to validate positive
+bounds at compile time. `FixedVec` uses the same `Vec` storage as the other types.
 
 ```rust
 use const_bounded_collections::{BoundedVec, EmptyBoundedVec, PushError};
@@ -45,8 +44,28 @@ assert_eq!(taken.as_slice(), &[1, 2, 3]);
 ```
 
 For nonempty input, `drain` consumes the vector and returns `(remaining, removed)`.
-Both outputs retain the original upper bound. For possibly empty input,
-`drain` borrows the vector and returns the standard `Vec` drain iterator.
+Both outputs retain the original upper bound. To keep the minimum in place,
+use `try_drain` to reject an excessive removal or `drain_clamped` to shorten
+the range at the end. For possibly empty input, `drain` borrows the vector
+and returns the standard `Vec` drain iterator.
+
+## Checked growth and removal
+
+`try_push` and `try_insert` return the rejected value and a bounds error.
+For an invalid index, bounded `insert` returns `InsertError::InvalidIndex`.
+`try_insert` follows `Vec::insert` and panics for an invalid index if there
+is room. `try_extend` rejects oversized iterators before reading an item
+when the size hint proves they cannot fit. Otherwise it restores the original
+contents on a bounds error. Capacity can increase in the process.
+
+Bounds errors report the number of missing or excess items in
+`got_smaller_by` or `got_larger_by`. If an iterator's size is unknown,
+`try_extend` stops at the first excess item.
+
+`dedup` and its variants are available when the minimum is zero or one.
+Nonempty vectors also support `try_dedup`, which checks a clone before
+replacing the contents. Use `deduplicated` to consume the vector and keep
+a minimum of one without cloning.
 
 ## Panic safety
 
@@ -68,26 +87,47 @@ use std::alloc::System;
 let mut items = Vec::new_in(System);
 items.extend([1u8, 2]);
 let data: NonEmptyBoundedVec<u8, 2, 4, System> = items.try_into().unwrap();
-let doubled: Vec<u8, System> = data.mapped(|x| x * 2).to_vec();
+let doubled: Vec<u8, System> = data.mapped(|x| x * 2).into_vec();
 assert_eq!(doubled, [2, 4]);
 ```
 
+`from_vec_preserving_input` returns the original vector and the error on
+rejection. It works in const contexts, as do length, endpoint and slice
+accessors. `into_vec` recovers the allocation for any allocator. With
+`Global`, `to_vec` also works in const contexts, and possibly empty vectors
+can transfer the allocation in place with `take_vec`.
+
 Mapping, enumeration and nonempty draining require a cloneable allocator.
 The standard borrowing `drain` iterator requires `Global` on Rust 1.100.
-Serde and Borsh can serialize vectors with any allocator. Deserialization
-and proptest generation use `Global`. Borsh rejects lengths above `u32::MAX`
-and zero-sized element types.
 
 ## Crate features
-- no `default = []` features
-- optional(non-default) [serde](https://serde.rs/) feature that adds serialization to `BoundedVec`.
-- optional(non-default) `schemars` feature that adds JSON schema support via [schemars](https://graham.cool/schemars) (requires `serde`).
-- optional(non-default) `arbitrary` feature that adds `proptest::Arbitrary` implementation to `BoundedVec`.
-- optional(non-default) `borsh` feature that adds `borsh` binary encoding, decoding and schema
 
+No features are enabled by default.
 
-## Changelog
-See [CHANGELOG.md](CHANGELOG.md).
+| Feature | Effect |
+| --- | --- |
+| `serde` | Adds Serde serialization and deserialization. |
+| `schemars` | Enables `serde` and generates JSON schemas with item count bounds. |
+| `borsh` | Adds binary encoding and decoding with a one-, two- or four-byte length prefix. |
+| `borsh_schema` | Enables `borsh` and adds schema generation. |
+| `arbitrary` | Implements `proptest::Arbitrary`. |
+| `panic` | Adds explicit `*_or_panic` mutations and panicking slice operations such as `swap` and `split_at`. |
+| `nondeterministic` | Adds `sort_unstable*` methods that may reorder items with equal keys. |
 
-## Contributing
-See [Contributing](CONTRIBUTING.md) guide.
+Enabling `panic` keeps bounded `push`, `insert` and `extend` fallible. No
+feature exposes a mutable reference to the underlying `Vec`. Stable sorts
+are always available, as are slice operations through `as_mut_slice()`.
+
+Serde and Borsh can serialize vectors with any allocator. Deserialization
+and proptest generation use `Global`. Serialization, deserialization and
+schema generation check at compile time that explicit bounds fit in `u32`.
+Full-range types keep their `usize::MAX` maximum. Borsh rejects actual
+lengths above `u32::MAX` and zero-sized elements.
+
+## Development
+
+Run `nix run .#check` for the feature matrix, release panic checks and
+formatting. See the [changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md).
+
+This crate builds on [bounded-vec](https://github.com/ergoplatform/bounded-vec)
+and draws inspiration from [vec1](https://github.com/rustonaut/vec1).

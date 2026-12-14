@@ -12,7 +12,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Nonempty `drain` now consumes the vector and returns two possibly empty vectors. Use `try_drain` for checked in-place removal.
 - Add `EmptyVec`, `AtLeastVec`, `FixedVec` and conversions that preserve the original allocation.
 - Keep full-range types independent of serialization features and check decoded lengths.
-- optional `borsh` support
+- Validate positive bounds with `kitness`. Explicit bounds must fit in `u32` for serialization and schema generation.
+- Add const accessors, `from_vec_preserving_input` and const ownership transfers with the global allocator. Use `into_vec` with custom allocators.
+- Report length differences in `got_smaller_by` and `got_larger_by`, including when adding lengths would overflow.
+- Add checked growth, clamped draining, checked deduplication, slice operations and capacity management.
+- Separate `borsh_schema` from `borsh`. Add `panic` for explicit panicking operations and `nondeterministic` for unstable sorts.
  
 ## [0.7.1] - 2022-08-01
 ### Added

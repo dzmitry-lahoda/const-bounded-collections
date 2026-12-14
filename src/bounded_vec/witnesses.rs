@@ -7,6 +7,10 @@
 use super::Witness;
 use core::marker::PhantomData;
 
+/// Raw integer witnesses for interoperability with other kitness collections.
+pub use kitness::usize as bounds;
+pub use kitness::usize::{Fixed, OneOrMore, fixed};
+
 /// The vector may be empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct AllowsEmpty;
@@ -33,18 +37,13 @@ pub type NonEmpty<const L: usize, const U: usize> = Range<AtLeast<L>, Limited<U>
 /// A zero minimum and a checked maximum.
 pub type Empty<const U: usize> = Range<AllowsEmpty, Limited<U>>;
 
-/// A fixed length. This witness never opts into resizing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
-pub struct Fixed<const N: usize>(());
-
 /// Fixed small capacity vector. Cannot be resized.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct FixedSmall<const C: u8>(());
 
 impl<const L: usize, const U: usize> Witness<L, U> for NonEmpty<L, U> {
     const PROOF: Self = {
-        assert!(L > 0, "use EmptyBoundedVec for a zero lower bound");
-        assert!(L <= U, "lower bound exceeds upper bound");
+        let _ = bounds::non_empty::<L, U>();
         Range(PhantomData)
     };
 }
@@ -55,17 +54,23 @@ impl<const U: usize> Witness<0, U> for Empty<U> {
 
 impl<const L: usize> Witness<L, { usize::MAX }> for Range<AtLeast<L>, Full> {
     const PROOF: Self = {
-        assert!(L > 0, "use EmptyVec for a zero lower bound");
+        let _ = bounds::non_empty::<L, { usize::MAX }>();
         Range(PhantomData)
     };
+
+    #[cfg(any(feature = "borsh", feature = "serde"))]
+    const WIRE_BOUNDS: () = bounds::assert_fits_u32::<L>();
 }
 
 impl Witness<0, { usize::MAX }> for Range<AllowsEmpty, Full> {
     const PROOF: Self = Range(PhantomData);
+
+    #[cfg(any(feature = "borsh", feature = "serde"))]
+    const WIRE_BOUNDS: () = ();
 }
 
 impl<const N: usize> Witness<N, N> for Fixed<N> {
-    const PROOF: Self = Self(());
+    const PROOF: Self = fixed::<N>();
 }
 
 /// Proves `0 < L <= U`. Invalid bounds fail at compile time.

@@ -13,6 +13,7 @@ mod access;
 mod features;
 mod growth;
 mod shrink;
+mod slice_ops;
 mod transform;
 pub mod witnesses;
 
@@ -25,6 +26,11 @@ use witnesses::{AllowsEmpty, AtLeast, Full, Limited, Range};
 /// The default witness requires `L > 0`. Use [`EmptyBoundedVec`] for a zero minimum,
 /// [`NonEmptyVec`] or [`EmptyVec`] for full-range growth and [`FixedVec`] to
 /// disable resizing. Mutable access to the contents is restricted to slices.
+///
+/// Encoding, decoding and schema generation require an explicit upper bound
+/// to fit in `u32`. This is checked at compile time when the operation is used.
+/// Full-range aliases keep their native length limit. Borsh checks the actual
+/// length at serialization time.
 ///
 /// ```compile_fail
 /// use const_bounded_collections::BoundedVec;
@@ -112,27 +118,24 @@ impl<T: Hash, const L: usize, const U: usize, W, A: Allocator> Hash for BoundedV
     }
 }
 
-/// A length outside the declared range, or an unrepresentable length.
+/// The distance between a rejected length and the nearest allowed length.
 #[derive(Error, PartialEq, Eq, Debug, Clone)]
 pub enum BoundedVecOutOfBounds {
-    /// The requested length exceeds the range of `usize`.
-    #[error("length overflow")]
-    LengthOverflow,
     /// The length is below the minimum.
-    #[error("Lower bound violation: got {got} (expected >= {lower_bound})")]
+    #[error("Lower bound violation: smaller by {got_smaller_by} than {lower_bound}")]
     LowerBoundError {
         /// L (lower bound)
         lower_bound: usize,
-        /// Actual or requested length.
-        got: usize,
+        /// Number of items missing.
+        got_smaller_by: usize,
     },
     /// The length exceeds the maximum.
-    #[error("Upper bound violation: got {got} (expected <= {upper_bound})")]
+    #[error("Upper bound violation: larger by {got_larger_by} than {upper_bound}")]
     UpperBoundError {
         /// U (upper bound)
         upper_bound: usize,
-        /// Actual or requested length.
-        got: usize,
+        /// Number of excess items.
+        got_larger_by: usize,
     },
 }
 
@@ -141,6 +144,11 @@ pub enum BoundedVecOutOfBounds {
 mod proof {
     pub trait Witness<const L: usize, const U: usize>: Copy + core::fmt::Debug + 'static {
         const PROOF: Self;
+
+        // Explicit limits must fit the wire format. Full-range vectors
+        // validate the actual length when the format has a narrower limit.
+        #[cfg(any(feature = "borsh", feature = "serde"))]
+        const WIRE_BOUNDS: () = kitness::usize::assert_fits_u32::<U>();
     }
 }
 
@@ -175,16 +183,18 @@ pub type NonEmptyVec<T, A = Global> = AtLeastVec<T, 1, A>;
 /// ```
 pub type FixedVec<T, const N: usize, A = Global> = BoundedVec<T, N, N, witnesses::Fixed<N>, A>;
 
-fn check_len<const L: usize, const U: usize>(got: usize) -> Result<(), BoundedVecOutOfBounds> {
+const fn check_len<const L: usize, const U: usize>(
+    got: usize,
+) -> Result<(), BoundedVecOutOfBounds> {
     if got < L {
         Err(BoundedVecOutOfBounds::LowerBoundError {
             lower_bound: L,
-            got,
+            got_smaller_by: L - got,
         })
     } else if got > U {
         Err(BoundedVecOutOfBounds::UpperBoundError {
             upper_bound: U,
-            got,
+            got_larger_by: got - U,
         })
     } else {
         Ok(())
@@ -208,11 +218,21 @@ impl<T, const L: usize, const U: usize, W: Witness<L, U>, A: Allocator> BoundedV
     /// assert!(EmptyBoundedVec::<u8, 8>::from_vec(vec![]).is_ok());
     /// ```
     pub fn from_vec(items: Vec<T, A>) -> Result<Self, BoundedVecOutOfBounds> {
-        check_len::<L, U>(items.len())?;
-        Ok(Self {
-            inner: items,
-            witness: W::PROOF,
-        })
+        Self::from_vec_preserving_input(items).map_err(|(_, error)| error)
+    }
+
+    /// Checks the length and returns the original vector along with the error on
+    /// rejection. Both outcomes preserve the allocation, allocator and elements.
+    pub const fn from_vec_preserving_input(
+        items: Vec<T, A>,
+    ) -> Result<Self, (Vec<T, A>, BoundedVecOutOfBounds)> {
+        match check_len::<L, U>(items.len()) {
+            Ok(()) => Ok(Self {
+                inner: items,
+                witness: W::PROOF,
+            }),
+            Err(error) => Err((items, error)),
+        }
     }
 }
 
@@ -276,20 +296,46 @@ where
     Range<AllowsEmpty, Upper>: Witness<0, U>,
 {
     /// Creates an empty vector with the global allocator.
-    pub fn new() -> Self {
-        Self::new_in(Global)
+    pub const fn new() -> Self {
+        Self {
+            inner: Vec::new(),
+            witness: Range::PROOF,
+        }
+    }
+
+    /// Transfers the entire allocation to the caller, leaving an empty vector.
+    #[allow(
+        clippy::mem_replace_with_default,
+        reason = "mem::take is not const-stable"
+    )]
+    pub const fn take_vec(&mut self) -> Vec<T> {
+        core::mem::replace(&mut self.inner, Vec::new())
+    }
+}
+
+impl<T, const L: usize, const U: usize, W: Copy> BoundedVec<T, L, U, W> {
+    /// Extracts the vector without cloning. For custom allocators use [`Self::into_vec`].
+    #[allow(
+        clippy::mem_replace_with_default,
+        reason = "mem::take is not const-stable"
+    )]
+    pub const fn to_vec(mut self) -> Vec<T> {
+        let inner = core::mem::replace(&mut self.inner, Vec::new());
+        // The replacement has no allocation, and the Copy witness needs no drop.
+        core::mem::forget(self);
+        inner
     }
 }
 
 impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, A> {
     /// Returns the current length. Only possibly empty vectors expose `is_empty`.
     #[allow(clippy::len_without_is_empty)]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.inner.len()
     }
 
     /// Allocated element capacity, which can exceed the logical upper bound.
-    pub fn capacity(&self) -> usize {
+    pub const fn capacity(&self) -> usize {
         self.inner.capacity()
     }
 
@@ -299,7 +345,7 @@ impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, 
     }
 
     /// Returns a mutable slice for operations such as sorting, swapping and reversing.
-    pub fn as_mut_slice(&mut self) -> &mut [T] {
+    pub const fn as_mut_slice(&mut self) -> &mut [T] {
         self.inner.as_mut_slice()
     }
 
@@ -318,22 +364,8 @@ impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, 
     /// let data: BoundedVec<_, 2, 8> = vec![1u8, 2].try_into().unwrap();
     /// assert_eq!(data.as_vec(), &vec![1u8,2]);
     /// ```
-    pub fn as_vec(&self) -> &Vec<T, A> {
+    pub const fn as_vec(&self) -> &Vec<T, A> {
         &self.inner
-    }
-
-    /// Returns an underlying `Vec`
-    ///
-    /// # Example
-    /// ```
-    /// use const_bounded_collections::BoundedVec;
-    /// use std::convert::TryInto;
-    ///
-    /// let data: BoundedVec<_, 2, 8> = vec![1u8, 2].try_into().unwrap();
-    /// assert_eq!(data.to_vec(), vec![1u8,2]);
-    /// ```
-    pub fn to_vec(self) -> Vec<T, A> {
-        self.into_vec()
     }
 
     /// Extracts a slice containing the entire vector.
@@ -346,7 +378,7 @@ impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, 
     /// let data: BoundedVec<_, 2, 8> = vec![1u8, 2].try_into().unwrap();
     /// assert_eq!(data.as_slice(), &[1u8,2]);
     /// ```
-    pub fn as_slice(&self) -> &[T] {
+    pub const fn as_slice(&self) -> &[T] {
         self.inner.as_slice()
     }
 
@@ -360,8 +392,12 @@ impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, 
     /// let elem = *data.get(1).unwrap();
     /// assert_eq!(elem, 2);
     /// ```
-    pub fn get(&self, index: usize) -> Option<&T> {
-        self.inner.get(index)
+    pub const fn get(&self, index: usize) -> Option<&T> {
+        if index < self.len() {
+            Some(&self.as_slice()[index])
+        } else {
+            None
+        }
     }
 
     /// Returns a mutable reference for an element at index or `None` if out of bounds
@@ -374,8 +410,12 @@ impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, 
     /// let elem = *data.get_mut(1).unwrap();
     /// assert_eq!(elem, 2);
     /// ```
-    pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
-        self.inner.get_mut(index)
+    pub const fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        if index < self.len() {
+            Some(&mut self.as_mut_slice()[index])
+        } else {
+            None
+        }
     }
 
     /// Returns an iterator
@@ -464,7 +504,7 @@ impl<T, const L: usize, const U: usize, Upper, A: Allocator + Default> OptBounde
     for Option<BoundedVec<T, L, U, Range<AtLeast<L>, Upper>, A>>
 {
     fn to_vec(self) -> Vec<T, A> {
-        self.map_or_else(|| Vec::new_in(A::default()), BoundedVec::to_vec)
+        self.map_or_else(|| Vec::new_in(A::default()), BoundedVec::into_vec)
     }
 }
 
