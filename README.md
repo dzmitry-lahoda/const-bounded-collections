@@ -49,12 +49,36 @@ use `try_drain` to reject an excessive removal or `drain_clamped` to shorten
 the range at the end. For possibly empty input, `drain` borrows the vector
 and returns the standard `Vec` drain iterator.
 
+## Changing bounds
+
+Give `widen` or `try_narrow` a destination type to select the new bounds and
+growth policy. Both reuse the allocation. Widening requires the destination
+range to contain the source range. Narrowing checks the opposite relationship
+at compile time and the actual length at runtime.
+
+```rust
+use const_bounded_collections::{BoundedVec, EmptyBoundedVec, NonEmptyVec};
+
+let pair: BoundedVec<u8, 2, 4> = [1, 2].into();
+let mut items: NonEmptyVec<_> = pair.widen();
+items.push(3);
+let limited: EmptyBoundedVec<_, 3> = items.into_empty_allowed().try_narrow().unwrap();
+assert_eq!(limited, [1, 2, 3]);
+```
+
+`FixedVec<T, N>` supports `shrink_to_fit`. Its `into_empty_allowed`, `filtered`
+and `filter_mapped` methods return resizable vectors with a checked maximum of
+`N`. The zero-length case implements `Default` when the allocator does.
+
 ## Checked growth and removal
 
-`try_push` and `try_insert` return the rejected value and a bounds error.
-For an invalid index, bounded `insert` returns `InsertError::InvalidIndex`.
-`try_insert` follows `Vec::insert` and panics for an invalid index if there
-is room. `try_extend` rejects oversized iterators before reading an item
+`try_push` and `try_insert` return the rejected value and an error if the
+vector is full or allocation fails. `try_insert`, `try_remove` and
+`try_swap_remove` check the index first and return an error without mutation
+if it is invalid. `try_drain` rejects invalid ranges the same way. All
+truncation methods accept `usize`, including zero.
+
+`try_extend` rejects oversized iterators before reading an item
 when the size hint proves they cannot fit. Otherwise it restores the original
 contents on a bounds error. Capacity can increase in the process.
 
@@ -77,8 +101,9 @@ safe Rust.
 
 ## Allocators
 
-Bounded vectors use `Global` by default. To use a different allocator, pass a
-`Vec<T, A>` to `from_vec` or `try_into`. The conversion keeps the original allocation.
+Bounded vectors use `Global` by default. For a minimum of zero or one, pass the
+allocator last to `new_in` or `with_capacity_in`. For any supported bounds, pass
+a `Vec<T, A>` to `from_vec` or `try_into` to keep the original allocation.
 
 ```rust
 use const_bounded_collections::NonEmptyBoundedVec;
@@ -126,7 +151,7 @@ at least `L` input bytes for a vector with minimum length `L`.
 Serde and Borsh can serialize vectors with any allocator. Deserialization
 uses `Global`. Serde accepts bounds across the full `usize` range. Borsh
 and JSON schema generation check at compile time that explicit bounds fit
-in `u32`. Full-range types keep their `usize::MAX` maximum. Borsh rejects
+in `u32`. Full-range types omit `maxItems` from JSON schemas. Borsh rejects
 actual lengths above `u32::MAX` and zero-sized elements.
 
 ## Development

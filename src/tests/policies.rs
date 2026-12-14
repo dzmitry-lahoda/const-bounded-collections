@@ -164,7 +164,7 @@ fn in_place_drain_checks_before_mutation() {
     assert!(data.try_drain(..).is_err());
     assert_eq!(
         data.try_drain(1..=usize::MAX),
-        Err(BoundedVecOutOfBounds::InvalidRange { len: 3 })
+        Err(BoundedVecOutOfBounds::InvalidRange { len: 4 })
     );
     assert_eq!(data.as_slice(), &[1, 2, 3, 4]);
     let removed: EmptyBoundedVec<u8, 5> = data.try_drain(1..=2).unwrap();
@@ -194,8 +194,10 @@ fn changing_bounds_reuses_storage() {
     let data: BoundedVec<u8, 2, 3> = [1, 2].into();
     let ptr = data.as_slice().as_ptr();
     let wider: BoundedVec<u8, 1, 6> = data.widen();
-    assert!(wider.clone().try_narrow::<3, 4>().is_err());
-    let mut pair: FixedVec<u8, 2> = wider.try_narrow::<2, 3>().unwrap().try_fixed().unwrap();
+    let rejected: Result<BoundedVec<_, 3, 4>, _> = wider.clone().try_narrow();
+    assert!(rejected.is_err());
+    let narrower: BoundedVec<u8, 2, 3> = wider.try_narrow().unwrap();
+    let mut pair: FixedVec<u8, 2> = narrower.try_fixed().unwrap();
     assert_eq!(pair.as_array().as_ptr(), ptr);
     pair.as_mut_array().reverse();
     let mapped: FixedVec<u16, 2> = pair.mapped(u16::from);

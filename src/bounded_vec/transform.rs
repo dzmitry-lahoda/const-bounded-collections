@@ -106,7 +106,7 @@ impl<T, const L: usize, const U: usize, W: Copy, A: Allocator + Clone> BoundedVe
     /// ```
     /// use const_bounded_collections::BoundedVec;
     /// let data: BoundedVec<u8, 2, 8> = [1, 2].into();
-    /// assert_eq!(data.mapped(|x| x * 2), [2, 4].into());
+    /// assert_eq!(data.mapped(|x| x * 2), [2, 4]);
     /// ```
     pub fn mapped<F, N>(self, mut map_fn: F) -> BoundedVec<N, L, U, W, A>
     where

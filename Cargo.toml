@@ -5,7 +5,7 @@ license = "CC0-1.0"
 edition = "2024"
 rust-version = "1.100"
 description = "A Vec wrapper with compile-time lower and upper length bounds."
-repository = "https://github.com/dzmitry-lahoda/const-bounded-collections"
+repository = "https://github.com/n1xyz/const-bounded-collections"
 
 [dependencies]
 serde = { version = "1.0", default-features = false, features = [

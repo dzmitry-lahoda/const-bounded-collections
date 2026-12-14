@@ -6,15 +6,25 @@ impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, 
         self.inner
     }
 
-    /// Changes to wider positive bounds without reallocating. Narrower bounds
-    /// or a zero minimum fail at compile time.
+    /// Changes to wider bounds without reallocating. The destination type selects
+    /// both bounds and the growth policy. Narrower bounds fail at compile time.
+    ///
+    /// ```
+    /// use const_bounded_collections::{BoundedVec, EmptyVec, NonEmptyVec};
+    /// let pair: BoundedVec<u8, 2, 4> = [1, 2].into();
+    /// let mut items: NonEmptyVec<_> = pair.widen();
+    /// items.push(3);
+    /// let all: EmptyVec<_> = items.widen();
+    /// ```
     ///
     /// ```compile_fail
     /// use const_bounded_collections::BoundedVec;
     /// let v: BoundedVec<u8, 1, 4> = [1].into();
     /// let _: BoundedVec<u8, 2, 4> = v.widen();
     /// ```
-    pub fn widen<const MIN: usize, const MAX: usize>(self) -> NonEmptyBoundedVec<T, MIN, MAX, A> {
+    pub fn widen<const MIN: usize, const MAX: usize, Target: Witness<MIN, MAX>>(
+        self,
+    ) -> BoundedVec<T, MIN, MAX, Target, A> {
         const {
             assert!(
                 MIN <= L && U <= MAX,
@@ -23,19 +33,19 @@ impl<T, const L: usize, const U: usize, W, A: Allocator> BoundedVec<T, L, U, W, 
         }
         BoundedVec {
             inner: self.inner,
-            witness: witnesses::non_empty(),
+            witness: Target::PROOF,
         }
     }
 
-    /// Checks the current length against narrower positive bounds, reusing the allocation.
+    /// Checks the current length against the destination bounds, reusing the allocation.
     /// Use `widen` to relax a bound.
     ///
     /// # Panics
     ///
     /// **Panic-unsafe.** Dropping the vector on rejection can propagate a destructor panic.
-    pub fn try_narrow<const MIN: usize, const MAX: usize>(
+    pub fn try_narrow<const MIN: usize, const MAX: usize, Target: Witness<MIN, MAX>>(
         self,
-    ) -> Result<NonEmptyBoundedVec<T, MIN, MAX, A>, BoundedVecOutOfBounds> {
+    ) -> Result<BoundedVec<T, MIN, MAX, Target, A>, BoundedVecOutOfBounds> {
         const {
             assert!(
                 L <= MIN && MAX <= U,

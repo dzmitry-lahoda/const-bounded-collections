@@ -1,14 +1,14 @@
-# Contributing to bounded-vec
+# Contributing to const-bounded-collections
 
-Thanks for wanting to contribute! There are many ways to contribute and we
-appreciate any level you're willing to do.
+Use Rust 1.100 or newer. The main repository is
+[n1xyz/const-bounded-collections](https://github.com/n1xyz/const-bounded-collections).
 
-## Process
-As a heads up, we'll be running your PR through the following CI jobs:
-- warnings turned to compile errors
-- `cargo test`
-- `rustfmt` (we recommend to setup running `rustfmt` on file save)
-- `clippy`
+## Checks
+
+Run `nix run .#check` for formatting, feature combinations, tests, Clippy,
+documentation and the release panic checks. Without Nix, install
+`cargo-hack` and run the commands in [the CI workflow](.github/workflows/ci.yml).
+CI also runs release tests on Linux, macOS and Windows.
 
 ## Releasing
 When we're ready to release, a project owner should do the following:

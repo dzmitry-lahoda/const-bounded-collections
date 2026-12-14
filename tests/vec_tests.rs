@@ -70,14 +70,14 @@ fn last() {
 fn mapped() {
     let data: BoundedVec<u8, 2, 8> = [1u8, 2].into();
     let data = data.mapped(|x| x * 2);
-    assert_eq!(data, [2u8, 4].into());
+    assert_eq!(data, [2u8, 4]);
 }
 
 #[test]
 fn mapped_ref() {
     let data: BoundedVec<u8, 2, 8> = [1u8, 2].into();
     let data = data.mapped_ref(|x| x * 2);
-    assert_eq!(data, [2u8, 4].into());
+    assert_eq!(data, [2u8, 4]);
 }
 
 #[test]
@@ -597,6 +597,27 @@ mod borsh_schema_tests {
     use borsh::schema::BorshSchemaContainer;
 
     #[test]
+    fn full_range_and_fixed_sequence_bounds() {
+        fn check<T: borsh::BorshSchema>(min: u64, max: u64, width: u8) {
+            let schema = BorshSchemaContainer::for_type::<T>();
+            let Some(borsh::schema::Definition::Sequence {
+                length_width,
+                length_range,
+                ..
+            }) = schema.get_definition(schema.declaration())
+            else {
+                panic!("expected a sequence");
+            };
+            assert_eq!(*length_width, width);
+            assert_eq!(*length_range, min..=max);
+        }
+        check::<EmptyVec<u8>>(0, u32::MAX.into(), 4);
+        check::<NonEmptyVec<u8>>(1, u32::MAX.into(), 4);
+        check::<AtLeastVec<u8, 3>>(3, u32::MAX.into(), 4);
+        check::<FixedVec<u8, 2>>(2, 2, 1);
+    }
+
+    #[test]
     #[allow(clippy::expect_used)]
     fn borsh_schema() {
         let schema = BorshSchemaContainer::for_type::<BoundedVec<u8, 2, 8>>();
@@ -651,6 +672,22 @@ mod serde_tests {
 mod schema_tests {
     use super::*;
     use schemars::schema_for;
+
+    #[test]
+    fn only_explicit_bounds_emit_max_items() {
+        fn full<T: schemars::JsonSchema>(min: usize) {
+            let schema = schema_for!(T);
+            assert_eq!(schema.get("minItems").unwrap(), &min);
+            assert!(schema.get("maxItems").is_none());
+            assert!(T::schema_name().ends_with(&format!("Min{min}Full")));
+        }
+        full::<EmptyVec<u8>>(0);
+        full::<NonEmptyVec<u8>>(1);
+        full::<AtLeastVec<u8, 3>>(3);
+        let fixed = schema_for!(FixedVec<u8, 2>);
+        assert_eq!(fixed.get("minItems").unwrap(), &2);
+        assert_eq!(fixed.get("maxItems").unwrap(), &2);
+    }
 
     #[test]
     fn json_schema() {

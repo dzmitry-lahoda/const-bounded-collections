@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 <!-- next-header -->
 ## [Unreleased] - ReleaseDate
+- Use the destination type to select bounds and growth in `widen` and `try_narrow`. Explicit generic arguments now include the target witness.
+- Support `shrink_to_fit` and filtering on fixed vectors, and `Default` for zero-length fixed vectors.
+- Add allocator-aware constructors, optional conversions for every witness and equality across bounds, allocators, vectors, slices and arrays.
+- Add `try_swap_remove` and `swap_remove_or_panic`. Checked operations return errors for invalid indices and ranges. All truncation methods now take `usize`.
+- Make `is_full`, `remaining_capacity`, `removable_len` and `is_at_lower_bound` const. Omit `maxItems` for full-range JSON schemas.
 - Switch from `arbitrary` to `proptest` for Proptest strategies. The `arbitrary` feature now implements `arbitrary::Arbitrary`. Both features can be enabled together.
 - Support custom allocators on stable Rust 1.100 and later. Remove `nightly` from your dependency features.
 - Bounded growth now returns a `Result`. Full-range vectors retain standard `Vec` growth.
@@ -67,12 +72,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - initial `BoundedVec` implementation including `mapped()`, `first()`, `last()`, to/from array/`Vec`;
 
 <!-- next-url -->
-[Unreleased]: https://github.com/ergoplatform/bounded-vec/compare/v0.7.1...HEAD
-[0.7.1]: https://github.com/ergoplatform/bounded-vec/compare/v0.7.0...v0.7.1
-[0.7.0]: https://github.com/ergoplatform/bounded-vec/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/ergoplatform/bounded-vec/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/ergoplatform/bounded-vec/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/ergoplatform/bounded-vec/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/ergoplatform/bounded-vec/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/ergoplatform/bounded-vec/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/ergoplatform/bounded-vec/compare/v0.0.0...v0.1.0
+[Unreleased]: https://github.com/n1xyz/const-bounded-collections/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/n1xyz/const-bounded-collections/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/n1xyz/const-bounded-collections/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/n1xyz/const-bounded-collections/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/n1xyz/const-bounded-collections/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/n1xyz/const-bounded-collections/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/n1xyz/const-bounded-collections/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/n1xyz/const-bounded-collections/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/n1xyz/const-bounded-collections/compare/v0.0.0...v0.1.0

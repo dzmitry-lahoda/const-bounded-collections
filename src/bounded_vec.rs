@@ -1,12 +1,12 @@
 use alloc::alloc::{Allocator, Global};
 use alloc::vec::Vec;
-use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use thiserror::Error;
 
 mod access;
 mod capacity;
+mod comparisons;
 mod constructors;
 mod conversions;
 #[cfg(any(
@@ -77,39 +77,6 @@ impl<T: fmt::Debug, const L: usize, const U: usize, W: fmt::Debug, A: Allocator>
             .field("inner", &self.inner)
             .field("witness", &self.witness)
             .finish()
-    }
-}
-
-impl<T: PartialEq, const L: usize, const U: usize, W, A: Allocator> PartialEq
-    for BoundedVec<T, L, U, W, A>
-{
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Propagates element comparison panics without changing either vector.
-    fn eq(&self, other: &Self) -> bool {
-        self.inner == other.inner
-    }
-}
-
-impl<T: Eq, const L: usize, const U: usize, W, A: Allocator> Eq for BoundedVec<T, L, U, W, A> {}
-
-impl<T: PartialOrd, const L: usize, const U: usize, W, A: Allocator> PartialOrd
-    for BoundedVec<T, L, U, W, A>
-{
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Propagates element comparison panics without changing either vector.
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        self.inner.partial_cmp(&other.inner)
-    }
-}
-
-impl<T: Ord, const L: usize, const U: usize, W, A: Allocator> Ord for BoundedVec<T, L, U, W, A> {
-    /// # Panics
-    ///
-    /// **Panic-unsafe.** Propagates element comparison panics without changing either vector.
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.inner.cmp(&other.inner)
     }
 }
 

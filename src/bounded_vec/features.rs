@@ -274,7 +274,11 @@ let _ = schemars::schema_for!(AtLeastVec<u8, { usize::MAX }>);
         /// **Panic-unsafe.** Propagates panics from the element's schema name.
         fn schema_name() -> Cow<'static, str> {
             let () = W::SCHEMA_BOUNDS;
-            alloc::format!("BoundedVec{}Min{}Max{}", T::schema_name(), L, U).into()
+            if W::HAS_EXPLICIT_MAX {
+                alloc::format!("BoundedVec{}Min{}Max{}", T::schema_name(), L, U).into()
+            } else {
+                alloc::format!("BoundedVec{}Min{}Full", T::schema_name(), L).into()
+            }
         }
 
         /// # Panics
@@ -283,12 +287,15 @@ let _ = schemars::schema_for!(AtLeastVec<u8, { usize::MAX }>);
         /// can leave the generator partially populated.
         fn json_schema(generator: &mut SchemaGenerator) -> Schema {
             let () = W::SCHEMA_BOUNDS;
-            json_schema!({
+            let mut schema = json_schema!({
                 "type": "array",
                 "items": T::json_schema(generator),
-                "minItems": L,
-                "maxItems": U
-            })
+                "minItems": L
+            });
+            if W::HAS_EXPLICIT_MAX {
+                schema.insert("maxItems".into(), U.into());
+            }
+            schema
         }
     }
 }

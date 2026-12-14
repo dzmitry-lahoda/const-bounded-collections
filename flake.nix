@@ -52,7 +52,8 @@
             text = ''
               cargo hack check --feature-powerset --no-dev-deps
               cargo hack test --each-feature
-              cargo hack clippy --each-feature
+              cargo hack clippy --each-feature --all-targets -- -D warnings
+              cargo doc --no-deps --all-features --document-private-items
               cargo test --release --all-features --test no_panic
               cargo fmt --all -- --check --color always
             '';

@@ -1,4 +1,5 @@
 use super::*;
+use core::cmp::Ordering;
 
 // Delegate to slices without exposing Vec's length-changing methods or
 // introducing an optional first/last element on nonempty vectors.
